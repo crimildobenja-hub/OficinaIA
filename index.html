@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Oficina IA</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+:root{color-scheme:dark;--bg:#000;--card:#161618;--line:#303036;--ink:#f2f2f4;--mute:#9d9da6;--red:#e5202e;--blue:#1677ff}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;height:100dvh;display:flex;overflow:hidden;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+button,.btn{min-height:50px;border:1px solid var(--line);border-radius:13px;background:var(--card);color:var(--ink);font:600 1rem system-ui,sans-serif;padding:8px 14px;cursor:pointer;text-decoration:none;display:flex;align-items:center;justify-content:center;gap:8px}
+button:disabled{opacity:.4}:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.red{background:var(--red);border-color:var(--red)}.blue{background:var(--blue);border-color:var(--blue)}
+.round{width:50px;padding:0;border-radius:50%;font-size:1.4rem;flex:none}
+aside{width:290px;flex:none;display:flex;flex-direction:column;gap:10px;padding:14px;background:#0d0d10;border-right:1px solid var(--line);margin-left:-290px;visibility:hidden;transition:margin .25s,visibility .25s}
+body.open aside{margin-left:0;visibility:visible}
+aside h1{margin:0;font-size:1.3rem}
+input,textarea{font:inherit;color:var(--ink);width:100%}
+aside input,dialog input{min-height:48px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:#000}
+#history{flex:1;overflow:auto;min-height:80px}
+#history h2{font-size:.875rem;color:var(--blue);margin:10px 4px}
+#history button{width:100%;justify-content:flex-start;border:0;background:none;font-weight:400;text-align:left;overflow-wrap:anywhere}
+#history button.on{background:var(--card);border-left:3px solid var(--red)}
+.me-row{display:flex;align-items:center;gap:10px;font-weight:600}
+.avatar{width:34px;height:34px;border-radius:50%;background:var(--red) url(fundo.png) center/cover;flex:none;display:grid;place-content:center}
+main{flex:1;min-width:0;display:flex;flex-direction:column;position:relative;background:linear-gradient(#000000d0,#000000e6),url(fundo.png) center/contain no-repeat,#000}
+header{padding:8px}
+#chat{flex:1;overflow:auto;padding:8px 14px;width:100%;max-width:760px;margin:auto}
+#chat>*{margin:0 0 16px;overflow-wrap:anywhere}
+.me{background:#27272b;border-radius:20px;padding:12px 16px;width:fit-content;max-width:85%;margin-left:auto!important;white-space:pre-wrap}
+.ai{display:flex;gap:10px}.ai>div:last-child{min-width:0;flex:1}
+.text{white-space:pre-wrap}
+pre{white-space:pre-wrap;max-height:260px;overflow:auto;font-size:.875rem}
+summary{padding:10px 0;color:var(--mute);cursor:pointer}
+.note{color:var(--mute);font-size:.875rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin-top:10px}.card b{display:block}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}.row>*{flex:1}
+#files{max-height:300px;overflow:auto;margin-top:8px}
+#files label{display:flex;gap:12px;align-items:center;min-height:48px;border-top:1px solid var(--line)}
+#files input{width:24px;height:24px;flex:none;accent-color:var(--red)}
+#files small{margin-left:auto;color:var(--mute);white-space:nowrap}
+.dots i{display:inline-block;width:9px;height:9px;margin:12px 3px 0;border-radius:50%;background:var(--mute);animation:b 1s infinite}
+.dots i:nth-child(2){animation-delay:.15s}.dots i:nth-child(3){animation-delay:.3s}
+@keyframes b{40%{transform:translateY(-7px)}}
+footer{padding:6px 10px calc(10px + env(safe-area-inset-bottom));width:100%;max-width:760px;margin:auto}
+.composer{background:var(--card);border:1px solid var(--line);border-radius:26px;padding:8px}
+textarea{border:0;background:none;resize:none;padding:8px;min-height:60px}
+.tools{display:flex;align-items:center;gap:8px}
+#tag{font-size:.875rem;color:var(--mute);border:1px solid var(--line);border-radius:20px;padding:6px 12px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#go{margin-left:auto}
+#toast{position:fixed;top:10px;left:50%;transform:translateX(-50%);width:max-content;max-width:92%;z-index:5;background:#232327;border:1px solid var(--line);border-radius:12px;padding:10px 16px}
+#toast.bad{background:var(--red)}
+dialog{width:min(94%,460px);background:#0d0d10;color:var(--ink);border:1px solid var(--line);border-radius:18px}
+dialog .field{display:flex;gap:8px;margin:4px 0 14px}
+#shade{display:none}
+@media(max-width:700px){
+aside{position:fixed;inset:0 auto 0 0;z-index:3;margin:0;transform:translateX(-100%);transition:transform .25s,visibility .25s}
+body.open aside{transform:none}
+body.open #shade{display:block;position:fixed;inset:0;background:#0009;z-index:2}}
+
+/* acabamento da maqueta */
+.avatar{width:40px;height:40px;background:#000 url(fundo.png) 50% 35%/230% no-repeat;border:2px solid var(--red);box-shadow:0 0 12px #e5202e99}
+.me-row .avatar{font-size:0}
+main{background:linear-gradient(#000000c4,#000000b8 55%,#000000e0),url(fundo.png) center 30%/cover no-repeat,#000}
+aside h1 b{background:linear-gradient(90deg,var(--blue),#8a3ffc);-webkit-background-clip:text;background-clip:text;color:transparent}
+#new{min-height:58px;border-radius:18px;background:linear-gradient(135deg,#ff3340,#b30f1c);box-shadow:0 0 18px #e5202e80}
+#search{border:0!important;border-bottom:1px solid var(--line)!important;border-radius:0!important;background:none!important}
+#history h2{color:var(--mute);font-weight:400}
+#history button.on{background:#e5202e2e}
+.me-row{border-top:1px solid var(--line);padding-top:12px}
+header{display:flex;justify-content:space-between}header button{background:none;border:0}
+.me,.card,.composer{background:#1b1b1fee}
+.blue{background:linear-gradient(135deg,#2f7bff,#1546d6);box-shadow:0 0 14px #1677ff80}
+#tag{color:#8ab8ff}
+.legal{margin:6px 0 0;text-align:center;font-size:.875rem;color:var(--mute)}
+</style>
+</head>
+<body>
+<aside>
+<h1>Oficina <b>IA</b></h1>
+<button class="red" id="new">+ Nova conversa</button>
+<input id="search" type="search" placeholder="Pesquisar conversas" aria-label="Pesquisar conversas">
+<div id="history"></div>
+<button id="dl2" disabled>Baixar ZIP atual</button>
+<button id="cfg">⚙ Definições</button>
+<details><summary id="found"></summary><ol id="list"></ol></details>
+<div class="me-row"><span class="avatar">C</span>Crimildo</div>
+</aside>
+<div id="shade"></div>
+<main>
+<header><button class="round" id="menu" aria-label="Mostrar ou esconder a barra">☰</button><button class="round" id="new2" aria-label="Nova conversa">✎</button></header>
+<div id="toast" role="status" hidden></div>
+<div id="chat" aria-live="polite"></div>
+<footer><div class="composer">
+<textarea id="ask" aria-label="Pedido" placeholder="Mensagem para Oficina IA..."></textarea>
+<div class="tools"><button class="round" id="attach" aria-label="Anexar ZIP">+</button><span id="tag">Auto</span><button class="round red" id="go" aria-label="Enviar">↑</button></div>
+</div><input id="zipin" type="file" accept=".zip,application/zip" hidden><p class="legal">A Oficina IA pode cometer erros. Reveja antes de publicar.</p></footer>
+</main>
+<dialog id="settings"><h2>Definições</h2>
+<label for="gemini">Chave do Gemini</label><div class="field"><input id="gemini" type="password" autocomplete="off"><button type="button" data-eye="gemini">Mostrar</button></div><label for="key">Chave da OpenRouter</label><div class="field"><input id="key" type="password" autocomplete="off"><button type="button" data-eye="key">Mostrar</button></div><label for="token">Token do GitHub</label><div class="field"><input id="token" type="password" autocomplete="off"><button type="button" data-eye="token">Mostrar</button></div><label for="repo">Link do GitHub</label><div class="field"><input id="repo" type="url" autocomplete="off"><button type="button" data-eye="repo">Mostrar</button></div>
+<form method="dialog"><button class="blue" style="width:100%">Fechar</button></form></dialog>
+<script>
+const $ = id => document.getElementById(id);
+let zip = null, zipName = "projeto", root = "";
+const changes = new Map();
+
+let timer, busy = false;
+function say(text, bad){
+  $("toast").textContent = text; $("toast").className = bad ? "bad" : ""; $("toast").hidden = false;
+  clearTimeout(timer); timer = setTimeout(() => $("toast").hidden = true, 3000);
+}
+function add(tag, cls, text){
+  const e = document.createElement(tag); e.className = cls || ""; e.textContent = text || "";
+  $("chat").append(e); $("chat").scrollTop = $("chat").scrollHeight; return e;
+}
+const drawer = open => document.body.classList.toggle("open", open);
+const mobile = () => matchMedia("(max-width:700px)").matches;
+drawer(!mobile());
+$("menu").onclick = () => document.body.classList.toggle("open");
+$("shade").onclick = () => drawer(false);
+$("cfg").onclick = () => $("settings").showModal();
+document.querySelectorAll("[data-eye]").forEach(b => b.onclick = () => {
+  const i = $(b.dataset.eye), show = i.dataset.show !== "1";
+  if(!i.dataset.type) i.dataset.type = i.type;
+  i.type = show ? "text" : i.dataset.type; i.dataset.show = show ? "1" : ""; b.textContent = show ? "Esconder" : "Mostrar";
+});
+function load(k){ try{ return localStorage.getItem(k) || ""; }catch(e){ return ""; } }
+function save(k,v){ try{ localStorage.setItem(k,v); }catch(e){ say("Este navegador não deixou guardar os dados."); } }
+["gemini","key","token","repo"].forEach(id => { $(id).value = load("oficina_"+id); $(id).oninput = () => save("oficina_"+id, $(id).value.trim()); });
+const repo = () => $("repo").value.trim();
+const validRepo = () => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+/.test(repo());
+
+// Procura "FICHEIRO: caminho" seguido de um bloco de código
+function parse(text){
+  const out = [], lines = text.split("\n"); let name = "", cut = false;
+  for(let i=0;i<lines.length;i++){
+    const fence = lines[i].match(/^\s*(`{3,})/);
+    if(!fence){ const t = lines[i].trim(); if(t) name = t; continue; }
+    const body = []; let closed = false;
+    for(i++; i<lines.length; i++){
+      const end = lines[i].match(/^\s*(`{3,})\s*$/);
+      if(end && end[1].length >= fence[1].length){ closed = true; break; }
+      body.push(lines[i]);
+    }
+    const path = name.replace(/^[#>\-\s]*/,"").replace(/[*`]/g,"").replace(/^(ficheiro|arquivo|file)\s*:\s*/i,"").replace(/:$/,"").trim();
+    name = "";
+    if(!closed){ cut = true; continue; }
+    if(/^[^<>:"|?*]+$/.test(path) && /[.\/]|^(Dockerfile|Makefile|LICENSE)$/.test(path)) out.push([path, body.join("\n")+"\n"]);
+  }
+  return {out, cut};
+}
+// Ajusta o caminho devolvido ao que existe no ZIP
+function fix(path){
+  path = path.replace(/\\/g,"/").replace(/^(\.\/|\/)+/,"");
+  if(path.split("/").includes("..")) return null;
+  if(zip.files[path] || changes.has(path)) return path;
+  return root && !path.startsWith(root) ? root + path : path;
+}
+
+const RESERVE = ["z-ai/glm-5.3:free","prime-intellect/intellect-4:free","particle-ai/particle-1:free","nvidia/nemotron-3.5-super-vl:free","google/gemma-4-31b-it:free","google/gemma-4-26b-a4b-it:free","nvidia/nemotron-3.5-lightning:free"];
+const PREFER = ["glm","intellect","particle","nemotron-3.5-super","gemma-4-31b","gemma-4-26b","lightning"];
+let MODELS = RESERVE;
+
+function pick(list){
+  const rank = id => { const i = PREFER.findIndex(p => id.includes(p)); return i < 0 ? PREFER.length : i; };
+  return list.filter(m => {
+    const out = m.architecture?.output_modalities;
+    return m.id.endsWith(":free")
+      && m.pricing && parseFloat(m.pricing.prompt) === 0 && parseFloat(m.pricing.completion) === 0
+      && (!out || (out.length === 1 && out[0] === "text"))  // só modelos que escrevem texto
+      && !/liquid|toolcall|flint|embed|rerank|guard|safety/i.test(m.id);
+  }).map(m => m.id).sort((a,b) => rank(a) - rank(b) || a.localeCompare(b));
+}
+
+async function loadModels(){
+  $("found").textContent = "A procurar modelos grátis...";
+  try{
+    const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 10000);
+    const res = await fetch("https://openrouter.ai/api/v1/models", {signal:ctl.signal});
+    const data = await res.json();
+    clearTimeout(timer);
+    const found = res.ok ? pick(data.data) : [];
+    if(!found.length) throw new Error("lista vazia");
+    MODELS = found;
+    $("found").textContent = `Encontrei ${found.length} modelos grátis.`;
+  }catch(e){
+    MODELS = RESERVE;
+    $("found").textContent = `Não consegui buscar a lista. A usar ${RESERVE.length} modelos de reserva.`;
+  }
+}
+const ready = loadModels();
+
+const WAIT = 20000, RETRIES = 2;
+
+
+const short = m => m.split("/").pop().replace(/:free$/,"");
+const auto = () => $("tag").textContent = `Auto · ${MODELS.length} modelos`;
+ready.then(() => { auto(); MODELS.forEach(m => { const li = document.createElement("li"); li.textContent = m; $("list").append(li); }); });
+
+// Um pedido por modelo; se falhar, avisa no topo e passa ao seguinte
+async function ask_models(key, messages){
+  await ready;
+  for(const m of MODELS){
+    $("tag").textContent = "A tentar " + short(m);
+    try{
+      const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method:"POST",
+        headers:{"Authorization":"Bearer "+key, "Content-Type":"application/json", "X-Title":"Oficina IA"},
+        body: JSON.stringify({model:m, messages})
+      });
+      const data = await res.json();
+      const choice = data.choices?.[0], text = choice?.message?.content;
+      if(res.ok && !data.error && !choice?.error && typeof text === "string" && text.trim()) return {text, choice, model:data.model || m};
+    }catch(e){}
+    say(short(m) + " deu erro, a tentar outro modelo...");
+  }
+  throw new Error("Todos os modelos falharam, tenta outra vez daqui a pouco");
+}
+
+$("attach").onclick = () => $("zipin").click();
+$("zipin").onchange = async e => {
+  const file = e.target.files[0]; e.target.value = "";
+  if(!file) return;
+  if(!window.JSZip) return say("A biblioteca JSZip não carregou. Verifique a internet e recarregue a página.");
+  try{
+    const z = await JSZip.loadAsync(file);
+    const names = Object.keys(z.files).filter(n => !z.files[n].dir && !n.startsWith("__MACOSX/")).sort();
+    const list = document.createElement("div"); list.id = "files";
+    for(const n of names){
+      const label = document.createElement("label"), box = document.createElement("input"),
+            name = document.createElement("span"), size = document.createElement("small");
+      box.type = "checkbox"; box.value = n; box.onchange = total; name.textContent = n;
+      const bytes = await z.files[n].async("uint8array");
+      box.disabled = bytes.subarray(0,8000).includes(0);
+      box.dataset.size = bytes.length;
+      size.textContent = box.disabled ? "binário" : (bytes.length/1024).toFixed(1)+" KB";
+      label.append(box,name,size); list.append(label);
+    }
+    zip = z; zipName = file.name.replace(/\.zip$/i,""); changes.clear();
+    // conversa antiga com o mesmo projeto: repõe as alterações
+    if(chat.zipName === zipName) Object.entries(chat.changes).forEach(([p,b]) => changes.set(p,b));
+    const first = (names[0]||"").split("/")[0] + "/";
+    root = names.length && names.every(n => n.startsWith(first)) ? first : "";
+    $("project")?.remove();
+    const card = add("div","card"); card.id = "project";
+    card.innerHTML = '<b></b><span class="note" id="count"></span><div class="row"><button id="all">Marcar todos</button><button id="none">Desmarcar</button></div>';
+    card.querySelector("b").textContent = "📁 " + zipName; card.append(list);
+    $("all").onclick = () => { boxes().forEach(b => b.checked = true); total(); };
+    $("none").onclick = () => { boxes().forEach(b => b.checked = false); total(); };
+    $("dl2").disabled = false; total(); card.scrollIntoView();
+  }catch(err){ say("Não consegui abrir este ZIP. Confirme que não está danificado nem tem palavra-passe."); }
+};
+const boxes = () => [...document.querySelectorAll("#files input:not(:disabled)")];
+function total(){
+  const on = boxes().filter(b => b.checked);
+  const kb = on.reduce((s,b) => s + +b.dataset.size, 0)/1024;
+  $("count").textContent = `${on.length} ficheiro(s) marcados, ${kb.toFixed(1)} KB` + (kb > 100 ? ". É muito: pode bater no limite." : "");
+}
+
+// Devolve o motivo para recusar a resposta, ou "" se os ficheiros parecem completos
+function check(files, sent, truncated){
+  if(truncated) return "A resposta veio cortada.";
+  if(!files.length) return "A resposta não trouxe nenhum ficheiro completo.";
+  for(const [path, body] of files){
+    if(!sent.has(path)) return `A IA devolveu um ficheiro que não lhe enviou: ${path}`;
+    const old = sent.get(path).trimEnd(), now = body.trimEnd();
+    const lines = t => t.split("\n").length;
+    if(now.length < old.length*0.7 || lines(now) < lines(old)*0.7) return `${path} veio muito mais curto do que o original.`;
+    const skip = /^\s*(\/\/|\/\*|<!--|#)?\s*(\.\.\.|…)|(\/\/|\/\*|<!--|#).*(resto|restante|mantém-se|inalterado|igual ao anterior|rest of|unchanged)/i;
+    const had = new Set(old.split("\n").map(l => l.trim()));
+    if(now.split("\n").some(l => skip.test(l) && !had.has(l.trim()))) return `${path} tem partes abreviadas em vez do código.`;
+    if(now === old) return `${path} veio sem nenhuma alteração.`;
+  }
+  return "";
+}
+
+// Conversas guardadas no navegador
+let chats = [];
+try{ chats = JSON.parse(load("oficina_chats")) || []; }catch(e){}
+const fresh = () => ({id:Date.now(), title:"", date:Date.now(), repo:repo(), zipName:"", changes:{}, msgs:[]});
+let chat = fresh();
+
+function history_(){
+  const q = $("search").value.toLowerCase(), box = $("history"); box.textContent = "";
+  const today = new Date().setHours(0,0,0,0), y = new Date(today); y.setDate(y.getDate()-1);
+  let last = "";
+  for(const c of [...chats].sort((a,b) => b.date-a.date).filter(c => c.title.toLowerCase().includes(q))){
+    const group = c.date >= today ? "Hoje" : c.date >= y.getTime() ? "Ontem" : "Mais antigas";
+    if(group !== last){ const h = document.createElement("h2"); h.textContent = last = group; box.append(h); }
+    const b = document.createElement("button"); b.textContent = c.title; b.className = c.id === chat.id ? "on" : "";
+    b.onclick = () => open_(c); box.append(b);
+  }
+}
+function reset(){ zip = null; changes.clear(); $("chat").textContent = ""; $("ask").value = ""; $("dl2").disabled = true; }
+function open_(c){
+  if(busy) return say("Espere pela resposta atual.");
+  reset(); chat = c;
+  if(c.repo){ $("repo").value = c.repo; save("oficina_repo", c.repo); }
+  c.msgs.forEach(show); history_(); if(mobile()) drawer(false);
+}
+function newChat(){
+  if(busy) return say("Espere pela resposta atual.");
+  reset(); chat = fresh(); add("p","note","Olá, Crimildo! Anexe o projeto no + e peça uma alteração.");
+  history_(); if(mobile()) drawer(false);
+}
+$("new").onclick = $("new2").onclick = newChat; $("search").oninput = history_;
+
+// Pedido, resposta, cartão do ZIP e botões
+function show(msg, version){
+  add("div","me",msg.q);
+  const row = add("div","ai"); row.innerHTML = '<span class="avatar"></span><div><div class="text"></div><details><summary>Ver resposta completa</summary><pre></pre></details><p class="note"></p></div>';
+  const body = row.lastChild;
+  body.querySelector(".text").textContent = msg.a.replace(/(`{3,})[\s\S]*?(\1|$)/g,"").replace(/^.*(FICHEIRO|ARQUIVO)\s*:.*$/gim,"").trim();
+  body.querySelector("pre").textContent = msg.a;
+  body.querySelector("p").textContent = "Respondeu: " + msg.model;
+  const card = document.createElement("div"); card.className = "card";
+  card.innerHTML = '<b></b><span class="note"></span><div class="row"><button>Baixar ZIP</button></div>';
+  card.querySelector("b").textContent = "🗜️ " + msg.zipName.replace(/-novo$/,"") + "-novo.zip";
+  card.querySelector("span").textContent = "Alterados: " + msg.done.join(", ");
+  card.querySelector("button").onclick = () => version ? download(version) : say("Anexe o ZIP outra vez e use Baixar ZIP atual, na barra.");
+  const actions = document.createElement("div"); actions.className = "row";
+  actions.innerHTML = '<button class="blue">⬇ Baixar APK</button><a class="btn" target="_blank" rel="noopener">Abrir repositório</a>';
+  actions.querySelector("button").onclick = () => say("Baixar APK chega na Fase 3.");
+  actions.querySelector("a").href = msg.repo;
+  body.append(card, actions);
+}
+
+async function send(){
+  if(busy) return;
+  const key = $("key").value.trim(), ask = $("ask").value.trim();
+  if(!key || !validRepo()){ $("settings").showModal(); return; }
+  if(!zip) return say("Anexe primeiro o ZIP do projeto no botão +.");
+  if(!ask) return say("Escreva o que quer alterar.");
+  if(!boxes().some(b => b.checked)) return say("Marque pelo menos um ficheiro.");
+  busy = true; $("go").disabled = $("attach").disabled = true;
+  const mine = add("div","me",ask), wait = add("div","ai");
+  wait.innerHTML = '<span class="avatar"></span><div class="dots" aria-label="A responder"><i></i><i></i><i></i></div>';
+  const done_ = () => { mine.remove(); wait.remove(); };
+  try{
+    let content = `Repositório do projeto: ${repo()}\n\nTodos os ficheiros do projeto:\n${[...new Set([...boxes().map(b=>b.value), ...changes.keys()])].join("\n")}\n\nConteúdo dos ficheiros escolhidos:\n`;
+    const sent = new Map();
+    for(const b of boxes().filter(b => b.checked)){
+      const text = changes.has(b.value) ? changes.get(b.value) : await zip.files[b.value].async("string");
+      sent.set(b.value, text);
+      content += `\nFICHEIRO: ${b.value}\n\`\`\`\`\n${text}\n\`\`\`\`\n`;
+    }
+    content += `\nPedido:\n${ask}`;
+    const system = "És um assistente de programação. Responde em português. Devolve o ficheiro completo que te enviei, com apenas a alteração pedida. Não inventes um projeto novo, não mudes o resto. Para cada ficheiro alterado, escreve uma linha 'FICHEIRO: caminho/completo' e logo a seguir um bloco de código delimitado por quatro crases (````), sem abreviar nem usar reticências. Não devolvas ficheiros que não mudaste e não uses blocos de código para mais nada.";
+    const {text, choice, model} = await ask_models(key, [{role:"system",content:system},{role:"user",content}]);
+    const {out, cut} = parse(text);
+    const files = out.map(([p, body]) => [fix(p), body]);
+    const problem = check(files, sent, cut || choice.finish_reason === "length");
+    done_();
+    if(problem) return say("Não gerei o ZIP. " + problem, true);
+    files.forEach(([p, body]) => changes.set(p, body));
+    const msg = {q:ask, a:text, model:short(model), done:files.map(f => f[0]), zipName, repo:repo()};
+    show(msg, {zip, name:zipName, changes:new Map(changes)});
+    chat.msgs.push(msg); chat.title ||= ask.slice(0,48); chat.date = Date.now(); chat.repo = repo();
+    chat.zipName = zipName; chat.changes = Object.fromEntries(changes);
+    if(!chats.includes(chat)) chats.push(chat);
+    save("oficina_chats", JSON.stringify(chats)); history_();
+    $("ask").value = ""; $("dl2").disabled = false;
+  }catch(err){ done_(); say(err.message, true); }
+  finally{ busy = false; $("go").disabled = $("attach").disabled = false; auto(); }
+}
+$("go").onclick = send;
+
+async function download(v){
+  if(!validRepo()){ $("settings").showModal(); return; }
+  try{
+    const out = new JSZip();
+    for(const [n, f] of Object.entries(v.zip.files)){
+      if(!f.dir && !n.startsWith("__MACOSX/")) out.file(n, await f.async("uint8array"), {date:f.date, unixPermissions:f.unixPermissions});
+    }
+    v.changes.forEach((body, n) => out.file(n, body));
+    out.file("LEIA-ME.txt", repo() + "\n\nZIP gerado pela Oficina IA.\nFicheiros alterados:\n" + ([...v.changes.keys()].join("\n") || "nenhum") + "\n");
+    const blob = await out.generateAsync({type:"blob", compression:"DEFLATE", platform:"UNIX"});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = v.name.replace(/-novo$/,"") + "-novo.zip";
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  }catch(err){ say("Não consegui criar o ZIP. Tente outra vez."); }
+}
+$("dl2").onclick = () => download({zip, name:zipName, changes});
+newChat();
+</script>
+</body>
+</html>
