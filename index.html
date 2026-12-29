@@ -50,6 +50,7 @@ textarea{border:0;background:none;resize:none;padding:8px;min-height:60px}
 #tag{font-size:.875rem;color:var(--mute);border:1px solid var(--line);border-radius:20px;padding:6px 12px;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 #go{margin-left:auto}
 #toast{position:fixed;top:10px;left:50%;transform:translateX(-50%);width:max-content;max-width:92%;z-index:5;background:#232327;border:1px solid var(--line);border-radius:12px;padding:10px 16px}
+#toast.ok{background:#11803b}
 #toast.bad{background:var(--red)}
 dialog{width:min(94%,460px);background:#0d0d10;color:var(--ink);border:1px solid var(--line);border-radius:18px}
 dialog .field{display:flex;gap:8px;margin:4px 0 14px}
@@ -82,6 +83,7 @@ header{display:flex;justify-content:space-between}header button{background:none;
 <button class="red" id="new">+ Nova conversa</button>
 <input id="search" type="search" placeholder="Pesquisar conversas" aria-label="Pesquisar conversas">
 <div id="history"></div>
+<button id="pick">Escolher projeto</button>
 <button id="dl2" disabled>Baixar ZIP atual</button>
 <button id="cfg">⚙ Definições</button>
 <details><summary id="found"></summary><ol id="list"></ol></details>
@@ -107,7 +109,7 @@ const changes = new Map();
 
 let timer, busy = false;
 function say(text, bad){
-  $("toast").textContent = text; $("toast").className = bad ? "bad" : ""; $("toast").hidden = false;
+  $("toast").textContent = text; $("toast").className = bad === "ok" ? "ok" : bad ? "bad" : ""; $("toast").hidden = false;
   clearTimeout(timer); timer = setTimeout(() => $("toast").hidden = true, 3000);
 }
 function add(tag, cls, text){
@@ -154,7 +156,7 @@ function parse(text){
 function fix(path){
   path = path.replace(/\\/g,"/").replace(/^(\.\/|\/)+/,"");
   if(path.split("/").includes("..")) return null;
-  if(zip.files[path] || changes.has(path)) return path;
+  if(zip?.files[path] || changes.has(path)) return path;
   return root && !path.startsWith(root) ? root + path : path;
 }
 
@@ -237,7 +239,7 @@ $("zipin").onchange = async e => {
       size.textContent = box.disabled ? "binário" : (bytes.length/1024).toFixed(1)+" KB";
       label.append(box,name,size); list.append(label);
     }
-    zip = z; zipName = file.name.replace(/\.zip$/i,""); changes.clear();
+    gh = null; delete chat.gh; zip = z; zipName = file.name.replace(/\.zip$/i,""); changes.clear();
     // conversa antiga com o mesmo projeto: repõe as alterações
     if(chat.zipName === zipName) Object.entries(chat.changes).forEach(([p,b]) => changes.set(p,b));
     const first = (names[0]||"").split("/")[0] + "/";
@@ -275,6 +277,119 @@ function check(files, sent, truncated){
   return "";
 }
 
+// ---- Gemini ----
+const GEMINI = {"gemini-2.5-flash":"Gemini Flash","gemini-2.5-flash-lite":"Gemini Flash-Lite","gemini-3.5-flash-lite":"Gemini 3.5 Flash-Lite"};
+async function ask_any(messages){
+  const gkey = $("gemini").value.trim(), key = $("key").value.trim();
+  if(gkey) for(const [m,label] of Object.entries(GEMINI)){
+    $("tag").textContent = "A tentar " + label;
+    try{
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`, {
+        method:"POST", headers:{"x-goog-api-key":gkey, "Content-Type":"application/json"},
+        body:JSON.stringify({systemInstruction:{parts:[{text:messages[0].content}]}, contents:[{role:"user",parts:[{text:messages[1].content}]}]})
+      });
+      const c = (await res.json()).candidates?.[0];
+      const text = (c?.content?.parts || []).filter(p => !p.thought).map(p => p.text || "").join("");
+      if(res.ok && text.trim()) return {text, model:label, choice:{finish_reason:c.finishReason === "MAX_TOKENS" ? "length" : "stop"}};
+    }catch(e){}
+    say(label + " deu erro, a tentar outro modelo...");
+  }
+  if(!key) throw new Error("Todos os modelos falharam, tenta outra vez daqui a pouco");
+  const r = await ask_models(key, messages);
+  return {...r, model:short(r.model)};
+}
+
+// ---- GitHub ----
+let gh = null; // repositório escolhido: {full, name, branch, head, tree, files}
+async function api(path, opt={}, raw){
+  const res = await fetch("https://api.github.com" + path, {...opt, cache:"no-store",
+    headers:{Authorization:"Bearer " + $("token").value.trim(), Accept:raw ? "application/vnd.github.raw+json" : "application/vnd.github+json"}});
+  if(!res.ok){
+    const why = {401:"Token do GitHub inválido ou expirado.",403:"O token não tem permissão, ou bateu no limite do GitHub.",404:"Não encontrado, ou o token não tem acesso.",409:"O repositório está vazio.",422:"O repositório mudou entretanto. Tente outra vez."};
+    throw new Error(why[res.status] || "Erro do GitHub (" + res.status + ").");
+  }
+  return raw ? new Uint8Array(await res.arrayBuffer()) : res.json();
+}
+const post = (path, body, method="POST") => api(path, {method, body:JSON.stringify(body)});
+
+async function chooseRepo(){
+  if(busy) return;
+  if(!$("token").value.trim()){ $("settings").showModal(); return say("Ponha o token do GitHub."); }
+  try{
+    let repos = [], page = 1, part;
+    do{ part = await api(`/user/repos?per_page=100&sort=pushed&page=${page++}`); repos.push(...part); }while(part.length === 100 && page <= 5);
+    $("repos")?.remove();
+    const card = add("div","card"); card.id = "repos"; card.innerHTML = "<b>Escolha o repositório</b>";
+    for(const r of repos){
+      const b = document.createElement("button"); b.textContent = r.full_name; b.style.cssText = "width:100%;margin-top:8px";
+      b.onclick = () => { card.remove(); if(chat.msgs.length && chat.gh !== r.full_name) newChat(); loadRepo(r.full_name); };
+      card.append(b);
+    }
+  }catch(e){ say(e.message, true); }
+}
+
+async function readHead(full, branch){
+  const ref = await api(`/repos/${full}/git/ref/heads/${encodeURIComponent(branch)}`);
+  const commit = await api(`/repos/${full}/git/commits/${ref.object.sha}`);
+  const t = await api(`/repos/${full}/git/trees/${commit.tree.sha}?recursive=1`);
+  return {head:ref.object.sha, tree:commit.tree.sha, truncated:t.truncated, files:new Map(t.tree.filter(f => f.type === "blob").map(f => [f.path,f]))};
+}
+
+async function loadRepo(full){
+  const target = chat;
+  try{
+    const info = await api(`/repos/${full}`);
+    const state = await readHead(full, info.default_branch);
+    if(chat !== target) return;
+    gh = {full, name:info.name, branch:info.default_branch, ...state};
+    zip = null; root = ""; zipName = info.name; changes.clear(); $("dl2").disabled = true; chat.gh = full;
+    $("project")?.remove();
+    const card = add("div","card"); card.id = "project";
+    card.innerHTML = '<b></b><span class="note" id="count"></span><div class="row"><button id="all">Marcar todos</button><button id="none">Desmarcar</button><button id="dlrepo">Baixar projeto</button></div><div id="files"></div>';
+    card.querySelector("b").textContent = "📦 " + full;
+    for(const [path,f] of gh.files){
+      const label = document.createElement("label"), box = document.createElement("input"), name = document.createElement("span"), size = document.createElement("small");
+      box.type = "checkbox"; box.value = path; box.onchange = total; name.textContent = path; box.dataset.size = f.size;
+      box.disabled = /\.(png|jpe?g|webp|gif|ico|jar|apk|zip|keystore|jks|ttf|otf|mp3|ogg|wav|mp4|so|bin|pdf)$/i.test(path) || f.size > 500000;
+      box.checked = !box.disabled && (chat.picked || []).includes(path);
+      size.textContent = box.disabled ? "não se envia" : (f.size/1024).toFixed(1)+" KB";
+      label.append(box,name,size); $("files").append(label);
+    }
+    $("all").onclick = () => { boxes().forEach(b => b.checked = true); total(); };
+    $("none").onclick = () => { boxes().forEach(b => b.checked = false); total(); };
+    $("dlrepo").onclick = downloadRepo;
+    total(); card.scrollIntoView();
+    if(gh.truncated) say("Repositório muito grande: a lista está incompleta.", true);
+  }catch(e){ say(e.message, true); }
+}
+
+// ZIP montado ficheiro a ficheiro: o zipball do GitHub não passa no navegador
+async function downloadRepo(){
+  const g = gh, button = $("dlrepo"); button.disabled = true;
+  try{
+    if(g.truncated) throw new Error("Repositório grande demais para baixar por aqui.");
+    const out = new JSZip(), list = [...g.files.values()];
+    for(let i=0;i<list.length;i+=6){
+      button.textContent = `A baixar ${i}/${list.length}`;
+      await Promise.all(list.slice(i,i+6).map(async f => out.file(f.path, await api(`/repos/${g.full}/git/blobs/${f.sha}`, {}, true), {unixPermissions:parseInt(f.mode,8)})));
+    }
+    saveBlob(await out.generateAsync({type:"blob", compression:"DEFLATE", platform:"UNIX"}), g.name + ".zip");
+  }catch(e){ say(e.message, true); }
+  button.disabled = false; button.textContent = "Baixar projeto";
+}
+
+async function commit(g, files, message){
+  const tree = await post(`/repos/${g.full}/git/trees`, {base_tree:g.tree, tree:files.map(([path,content]) => ({path, content, type:"blob", mode:g.files.get(path)?.mode || "100644"}))});
+  const c = await post(`/repos/${g.full}/git/commits`, {message, tree:tree.sha, parents:[g.head]});
+  await post(`/repos/${g.full}/git/refs/heads/${encodeURIComponent(g.branch)}`, {sha:c.sha, force:false}, "PATCH");
+  g.head = c.sha; g.tree = tree.sha;
+}
+
+function saveBlob(blob, name){
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+
 // Conversas guardadas no navegador
 let chats = [];
 try{ chats = JSON.parse(load("oficina_chats")) || []; }catch(e){}
@@ -292,16 +407,17 @@ function history_(){
     b.onclick = () => open_(c); box.append(b);
   }
 }
-function reset(){ zip = null; changes.clear(); $("chat").textContent = ""; $("ask").value = ""; $("dl2").disabled = true; }
+function reset(){ gh = null; zip = null; changes.clear(); $("chat").textContent = ""; $("ask").value = ""; $("dl2").disabled = true; }
 function open_(c){
   if(busy) return say("Espere pela resposta atual.");
   reset(); chat = c;
-  if(c.repo){ $("repo").value = c.repo; save("oficina_repo", c.repo); }
-  c.msgs.forEach(show); history_(); if(mobile()) drawer(false);
+  if(c.repo && !c.gh){ $("repo").value = c.repo; save("oficina_repo", c.repo); }
+  c.msgs.forEach(m => show(m)); history_(); if(c.gh) loadRepo(c.gh); if(mobile()) drawer(false);
 }
 function newChat(){
   if(busy) return say("Espere pela resposta atual.");
-  reset(); chat = fresh(); add("p","note","Olá, Crimildo! Anexe o projeto no + e peça uma alteração.");
+  reset(); chat = fresh(); add("p","note","Olá, Crimildo! Escolha um projeto do GitHub, ou anexe um ZIP no +.");
+  const pickb = add("button","blue","Escolher projeto"); pickb.onclick = chooseRepo;
   history_(); if(mobile()) drawer(false);
 }
 $("new").onclick = $("new2").onclick = newChat; $("search").oninput = history_;
@@ -323,46 +439,62 @@ function show(msg, version){
   actions.innerHTML = '<button class="blue">⬇ Baixar APK</button><a class="btn" target="_blank" rel="noopener">Abrir repositório</a>';
   actions.querySelector("button").onclick = () => say("Baixar APK chega na Fase 3.");
   actions.querySelector("a").href = msg.repo;
+  if(msg.gh){
+    card.querySelector("b").textContent = "✓ Gravado em " + msg.gh;
+    card.querySelector("button").remove();
+    actions.querySelector("a").href = "https://github.com/" + msg.gh;
+  }
   body.append(card, actions);
 }
 
 async function send(){
   if(busy) return;
   const key = $("key").value.trim(), ask = $("ask").value.trim();
-  if(!key || !validRepo()){ $("settings").showModal(); return; }
-  if(!zip) return say("Anexe primeiro o ZIP do projeto no botão +.");
+  if(!key && !$("gemini").value.trim()){ $("settings").showModal(); return say("Ponha a chave do Gemini ou da OpenRouter."); }
+  if(!gh && !zip) return say("Escolha um projeto ou anexe um ZIP.");
+  if(!gh && !validRepo()){ $("settings").showModal(); return say("Ponha o link do GitHub."); }
   if(!ask) return say("Escreva o que quer alterar.");
   if(!boxes().some(b => b.checked)) return say("Marque pelo menos um ficheiro.");
   busy = true; $("go").disabled = $("attach").disabled = true;
   const mine = add("div","me",ask), wait = add("div","ai");
   wait.innerHTML = '<span class="avatar"></span><div class="dots" aria-label="A responder"><i></i><i></i><i></i></div>';
   const done_ = () => { mine.remove(); wait.remove(); };
+  let answered = "";
+  const g = gh, link = g ? "https://github.com/" + g.full : repo();
   try{
-    let content = `Repositório do projeto: ${repo()}\n\nTodos os ficheiros do projeto:\n${[...new Set([...boxes().map(b=>b.value), ...changes.keys()])].join("\n")}\n\nConteúdo dos ficheiros escolhidos:\n`;
+    // ler sempre a versão mais recente antes de alterar
+    if(g) Object.assign(g, await readHead(g.full, g.branch));
+    let content = `Repositório do projeto: ${link}\n\nTodos os ficheiros do projeto:\n${[...new Set([...boxes().map(b=>b.value), ...changes.keys()])].join("\n")}\n\nConteúdo dos ficheiros escolhidos:\n`;
     const sent = new Map();
     for(const b of boxes().filter(b => b.checked)){
-      const text = changes.has(b.value) ? changes.get(b.value) : await zip.files[b.value].async("string");
+      const f = g?.files.get(b.value);
+      if(g && !f) throw new Error(b.value + " já não existe no repositório.");
+      const text = g ? new TextDecoder().decode(await api(`/repos/${g.full}/git/blobs/${f.sha}`, {}, true))
+        : changes.has(b.value) ? changes.get(b.value) : await zip.files[b.value].async("string");
       sent.set(b.value, text);
       content += `\nFICHEIRO: ${b.value}\n\`\`\`\`\n${text}\n\`\`\`\`\n`;
     }
     content += `\nPedido:\n${ask}`;
     const system = "És um assistente de programação. Responde em português. Devolve o ficheiro completo que te enviei, com apenas a alteração pedida. Não inventes um projeto novo, não mudes o resto. Para cada ficheiro alterado, escreve uma linha 'FICHEIRO: caminho/completo' e logo a seguir um bloco de código delimitado por quatro crases (````), sem abreviar nem usar reticências. Não devolvas ficheiros que não mudaste e não uses blocos de código para mais nada.";
-    const {text, choice, model} = await ask_models(key, [{role:"system",content:system},{role:"user",content}]);
+    const {text, choice, model} = await ask_any([{role:"system",content:system},{role:"user",content}]);
     const {out, cut} = parse(text);
     const files = out.map(([p, body]) => [fix(p), body]);
     const problem = check(files, sent, cut || choice.finish_reason === "length");
-    done_();
-    if(problem) return say("Não gerei o ZIP. " + problem, true);
+    if(problem){ done_(); return say("Não alterei nada. " + problem, true); }
+    if(g) await commit(g, files, "Oficina IA: " + ask.replace(/\s+/g," ").slice(0,60));
+    done_(); answered = model;
     files.forEach(([p, body]) => changes.set(p, body));
-    const msg = {q:ask, a:text, model:short(model), done:files.map(f => f[0]), zipName, repo:repo()};
-    show(msg, {zip, name:zipName, changes:new Map(changes)});
-    chat.msgs.push(msg); chat.title ||= ask.slice(0,48); chat.date = Date.now(); chat.repo = repo();
+    const msg = {q:ask, a:text, model, done:files.map(f => f[0]), zipName, repo:link, gh:g?.full};
+    chat.picked = [...sent.keys()];
+    show(msg, g ? null : {zip, name:zipName, changes:new Map(changes)});
+    chat.msgs.push(msg); chat.title ||= ask.slice(0,48); chat.date = Date.now(); chat.repo = link;
     chat.zipName = zipName; chat.changes = Object.fromEntries(changes);
     if(!chats.includes(chat)) chats.push(chat);
     save("oficina_chats", JSON.stringify(chats)); history_();
-    $("ask").value = ""; $("dl2").disabled = false;
+    $("ask").value = ""; $("dl2").disabled = !!g;
+    if(g) say("Gravado no " + g.name, "ok");
   }catch(err){ done_(); say(err.message, true); }
-  finally{ busy = false; $("go").disabled = $("attach").disabled = false; auto(); }
+  finally{ busy = false; $("go").disabled = $("attach").disabled = false; auto(); if(answered) $("tag").textContent = answered; }
 }
 $("go").onclick = send;
 
@@ -383,6 +515,7 @@ async function download(v){
   }catch(err){ say("Não consegui criar o ZIP. Tente outra vez."); }
 }
 $("dl2").onclick = () => download({zip, name:zipName, changes});
+$("pick").onclick = () => { if(mobile()) drawer(false); chooseRepo(); };
 newChat();
 </script>
 </body>
