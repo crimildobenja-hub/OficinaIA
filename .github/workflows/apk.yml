@@ -10,7 +10,11 @@ jobs:
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: 17}
       - run: |
-          if [ -f oficina-ia-v8.zip ]; then unzip -o oficina-ia-v8.zip; fi
+          cp index.html /tmp/index.html
+          cp icone.png /tmp/icone.png
+          unzip -o oficina-ia-v8.zip
+          cp /tmp/index.html app/src/main/assets/index.html
+          cp /tmp/icone.png app/src/main/res/mipmap-xxxhdpi/ic.png
           chmod +x gradlew
           ./gradlew assembleDebug
       - run: gh release create v${{ github.run_number }} app/build/outputs/apk/debug/app-debug.apk --notes APK
