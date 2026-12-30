@@ -15,6 +15,7 @@ jobs:
           unzip -o oficina-ia-v8.zip
           cp /tmp/novo/index.html app/src/main/assets/index.html
           cp /tmp/novo/icone.png app/src/main/res/mipmap-xxxhdpi/ic.png
+          if [ -f /tmp/novo/MainActivity.java ]; then cp /tmp/novo/MainActivity.java app/src/main/java/pt/crimildo/oficina/MainActivity.java; fi
           chmod +x gradlew
           ./gradlew assembleDebug
       - run: gh release create v${{ github.run_number }} app/build/outputs/apk/debug/app-debug.apk --notes APK
