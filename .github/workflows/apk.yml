@@ -10,11 +10,11 @@ jobs:
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: 17}
       - run: |
-          cp index.html /tmp/index.html
-          cp icone.png /tmp/icone.png
+          NOVO=$(ls oficina-ia-v*.zip | grep -v -- -v8 | sort -V | tail -n1)
+          unzip -o "$NOVO" -d /tmp/novo
           unzip -o oficina-ia-v8.zip
-          cp /tmp/index.html app/src/main/assets/index.html
-          cp /tmp/icone.png app/src/main/res/mipmap-xxxhdpi/ic.png
+          cp /tmp/novo/index.html app/src/main/assets/index.html
+          cp /tmp/novo/icone.png app/src/main/res/mipmap-xxxhdpi/ic.png
           chmod +x gradlew
           ./gradlew assembleDebug
       - run: gh release create v${{ github.run_number }} app/build/outputs/apk/debug/app-debug.apk --notes APK
